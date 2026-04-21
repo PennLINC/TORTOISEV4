@@ -115,17 +115,31 @@ int main(int argc, char *argv[])
             {
                 S0value+= pix[i]*s0mtrx_ashore[i];
             }
+            if(S0value<=1E-8 || !isfinite(S0value))
+            {
+                ++it;
+                continue;
+            }
             for(int i=0;i<Ncoeffs;i++)
                 pix[i]/=S0value;
 
             double a2=0;
             for(int i=0;i<Ncoeffs;i++)
                 a2+= pix[i]*pix[i];
+            if(a2<=1E-8 || !isfinite(a2))
+            {
+                ++it;
+                continue;
+            }
 
 
             double NG=0;
-            if(a2!=0)
-               NG= sqrt(1- pix[0]*pix[0]/ a2);
+            double arg = 1- pix[0]*pix[0]/ a2;
+            if(arg<0)
+                arg=0;
+            if(arg>1)
+                arg=1;
+            NG= sqrt(arg);
             it.Set(NG);
 
 
@@ -151,8 +165,15 @@ int main(int argc, char *argv[])
                 tot_a1d2 += a1d[kk]*a1d[kk];
             double NGpar=0;
 
-            if(tot_a1d2!=0)
-                NGpar=sqrt( 1-a1d[0]*a1d[0]/tot_a1d2 );
+            if(tot_a1d2>1E-8 && isfinite(tot_a1d2))
+            {
+                arg = 1-a1d[0]*a1d[0]/tot_a1d2;
+                if(arg<0)
+                    arg=0;
+                if(arg>1)
+                    arg=1;
+                NGpar=sqrt(arg);
+            }
 
 
 
@@ -182,8 +203,15 @@ int main(int argc, char *argv[])
                     tot_a2d2+= a2d(kk,ll)*a2d(kk,ll);
 
             double NGperp=0;
-            if(tot_a2d2!=0)
-                NGperp= sqrt(1- a2d(0,0)*a2d(0,0)/tot_a2d2);
+            if(tot_a2d2>1E-8 && isfinite(tot_a2d2))
+            {
+                arg = 1- a2d(0,0)*a2d(0,0)/tot_a2d2;
+                if(arg<0)
+                    arg=0;
+                if(arg>1)
+                    arg=1;
+                NGperp= sqrt(arg);
+            }
             NGperp_image->SetPixel(index,NGperp);
 
         }
@@ -227,7 +255,6 @@ int main(int argc, char *argv[])
 
 
 }
-
 
 
 

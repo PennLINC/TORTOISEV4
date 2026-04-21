@@ -7,8 +7,31 @@
 #include "itkImageRegionIteratorWithIndex.h"
 #include "MAPMRIModel.h"
 
+using EVecType= MAPMRIModel::EVecType;
+using EValType= MAPMRIModel::EValType;
 using EVecImageType= MAPMRIModel::EVecImageType;
 using EValImageType= MAPMRIModel::EValImageType;
+
+inline bool SynthesizeMAPMRIEvalsAreUsable(EValType &uvec)
+{
+    if(!isfinite(uvec[0]) || !isfinite(uvec[1]) || !isfinite(uvec[2]))
+        return false;
+
+    if(uvec[0]<=1E-8 || uvec[1]<=1E-8 || uvec[2]<=1E-8)
+        return false;
+
+    return true;
+}
+
+inline bool SynthesizeMAPMRIMatrixIsFinite(const vnl_matrix<double> &mat)
+{
+    for(int r=0;r<mat.rows();r++)
+        for(int c=0;c<mat.columns();c++)
+            if(!isfinite(mat(r,c)))
+                return false;
+
+    return true;
+}
 
 ImageType3D::Pointer SynthesizeDWIFromMAPMRI(MAPImageType::Pointer mapmri_image,ImageType3D::Pointer A0_image,EVecImageType::Pointer evec_image,EValImageType::Pointer eval_image, vnl_matrix<double> bmat_vec, double small_delta,double big_delta )
 {
@@ -74,16 +97,24 @@ ImageType3D::Pointer SynthesizeDWIFromMAPMRI(MAPImageType::Pointer mapmri_image,
                 MAPType coeffs= mapmri_image->GetPixel(index3);
                 EVecType R= evec_image->GetPixel(index3);
                 EValType uvec= eval_image->GetPixel(index3);
+                if(!SynthesizeMAPMRIEvalsAreUsable(uvec))
+                    continue;
 
 
                 vnl_vector<double> uu(3);
                 uu[0]= sqrt(uvec[0]*2000.*tdiff);
                 uu[1]= sqrt(uvec[1]*2000.*tdiff);
                 uu[2]= sqrt(uvec[2]*2000.*tdiff);
+                if(uu[0]<=1E-8 || uu[1]<=1E-8 || uu[2]<=1E-8)
+                    continue;
 
                 vnl_matrix<double> qqtmp= R * qq;
+                if(!SynthesizeMAPMRIMatrixIsFinite(qqtmp))
+                    continue;
 
                 MatrixXd qmtrx=mk_ashore_basis(MAP_ORDER,uu,qqtmp,1);
+                if(!qmtrx.allFinite())
+                    continue;
 
                 double sm=0;
                 for(int i=0;i<qmtrx.rows();i++)

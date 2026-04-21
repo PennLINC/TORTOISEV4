@@ -15,6 +15,7 @@ vnl_matrix<double>  bmat2q(vnl_matrix<double> BMatrix,std::vector<int> all_indic
     qmat.set_size(3,all_indices.size());
 
     double delta= big_delta-small_delta/3.;
+    vnl_vector<double> zero_vec(3,0.);
 
     for(int v=0;v<all_indices.size();v++)
     {
@@ -34,6 +35,11 @@ vnl_matrix<double>  bmat2q(vnl_matrix<double> BMatrix,std::vector<int> all_indic
 
         double bval=eig.D(2,2);
         vnl_vector<double> bvec= eig.get_eigenvector(2);
+        if(!isfinite(bval) || !isfinite(delta) || delta<=0)
+        {
+            qmat.set_column(v,zero_vec);
+            continue;
+        }
 
         double qq;
         if(qspace)
@@ -41,6 +47,12 @@ vnl_matrix<double>  bmat2q(vnl_matrix<double> BMatrix,std::vector<int> all_indic
         else
         {
             qq=bmat_vec[0] + bmat_vec[3] + bmat_vec[5];
+        }
+
+        if(!isfinite(qq) || !bvec.is_finite())
+        {
+            qmat.set_column(v,zero_vec);
+            continue;
         }
 
         vnl_vector<double> qvec= qq * bvec;

@@ -17,6 +17,50 @@ using namespace Eigen;
 
 #include "constrained_least_squares.h"
 
+constexpr double MAPMRI_EIGEN_EPS =1E-8;
+constexpr double MAPMRI_REG_EPS =1E-10;
+constexpr double MAPMRI_COND_THR =1E10;
+
+inline int GetMAPMRICoeffsForOrder(int order)
+{
+    return ((((order/2)+1)*((order/2)+2)*(4*(order/2)+3))/6);
+}
+
+inline bool MAPMRIMatrixIsFinite(const vnl_matrix<double> &mat)
+{
+    for(int r=0;r<mat.rows();r++)
+        for(int c=0;c<mat.columns();c++)
+            if(!isfinite(mat(r,c)))
+                return false;
+
+    return true;
+}
+
+inline bool MAPMRICoeffsAreValid(const MAPType &coeffs)
+{
+    if(coeffs.Size()==0)
+        return false;
+
+    bool non_zero=false;
+    for(unsigned int i=0;i<coeffs.Size();i++)
+    {
+        if(!isfinite(coeffs[i]))
+            return false;
+        if(coeffs[i]!=0)
+            non_zero=true;
+    }
+
+    return non_zero;
+}
+
+inline MAPType MAPMRIZeroCoeffs(int order)
+{
+    MAPType coeffs;
+    coeffs.SetSize(GetMAPMRICoeffsForOrder(order));
+    coeffs.Fill(0);
+    return coeffs;
+}
+
 
 void myfactorial(vnl_vector<double> &facts)
 {
@@ -257,77 +301,121 @@ double fU(int n, int m)
 
 MAPType FitMAPMRI(std::vector<float> &signal, float A0val, int order, EValType uvec, vnl_matrix<double> &qxyz,double tdiff, double reg_weight=0,vnl_vector<double> weights_vector=vnl_vector<double>())
 {
+    MAPType zero_coeffs = MAPMRIZeroCoeffs(order);
+
+    if(signal.size()==0)
+        return zero_coeffs;
+
+    if(!isfinite(A0val) || A0val<=0)
+        return zero_coeffs;
+
+    if(!isfinite(tdiff) || tdiff<=0)
+        return zero_coeffs;
+
+    if(!isfinite(uvec[0]) || !isfinite(uvec[1]) || !isfinite(uvec[2]))
+        return zero_coeffs;
+
+    if(uvec[0]<=MAPMRI_EIGEN_EPS || uvec[1]<=MAPMRI_EIGEN_EPS || uvec[2]<=MAPMRI_EIGEN_EPS)
+        return zero_coeffs;
+
+    if(!MAPMRIMatrixIsFinite(qxyz))
+        return zero_coeffs;
 
     vnl_vector<double> uu(3);
     uu[0]=sqrt(uvec[0]*2000.*tdiff);
     uu[1]=sqrt(uvec[1]*2000.*tdiff);
     uu[2]=sqrt(uvec[2]*2000.*tdiff);
 
+    if(uu[0]<=MAPMRI_EIGEN_EPS || uu[1]<=MAPMRI_EIGEN_EPS || uu[2]<=MAPMRI_EIGEN_EPS)
+        return zero_coeffs;
+
     typedef Eigen::Matrix<double,Eigen::Dynamic,1> vector_type;
     vector_type sig_vec(signal.size());
     for(int i= 0; i<signal.size();i++)
         sig_vec[i]=signal[i];
 
-
-
-
-
     MatrixXd qmtrx=mk_ashore_basis(order,uu,qxyz,1);
     qmtrx.transposeInPlace();
-    MatrixXd Hmtrx =qmtrx.transpose() * qmtrx;
+    if(!qmtrx.allFinite() || !sig_vec.allFinite())
+        return zero_coeffs;
 
     vnl_matrix<double> rmtrx2= shore_3d_reconstruction_domain(order, uu);
     MatrixXd rmtrx= mk_ashore_basis(order,uu,rmtrx2,0);
     rmtrx.transposeInPlace();
-
+    if(!rmtrx.allFinite())
+        return zero_coeffs;
 
     Eigen::DiagonalMatrix<double,Eigen::Dynamic> W;
     if(weights_vector.size()!=0)
     {
+        if(weights_vector.size()!=signal.size())
+            return zero_coeffs;
+
         W.resize(weights_vector.size());
         for(int vv=0;vv<weights_vector.size();vv++)
+        {
+            if(!isfinite(weights_vector[vv]) || weights_vector[vv]<=0)
+                return zero_coeffs;
             //W.diagonal()[vv]= sqrt(weights_vector[vv]);
             W.diagonal()[vv]= (weights_vector[vv]);
+        }
 
         qmtrx=W*qmtrx;
         sig_vec= W*sig_vec;
     }
 
+    if(!qmtrx.allFinite() || !sig_vec.allFinite())
+        return zero_coeffs;
 
+    JacobiSVD<MatrixXd> svd(qmtrx);
+    if(svd.singularValues().size()==0)
+        return zero_coeffs;
 
+    double smax = svd.singularValues()(0);
+    double smin = svd.singularValues()(svd.singularValues().size()-1);
+    if(!isfinite(smax) || !isfinite(smin) || smin<=0)
+        return zero_coeffs;
 
-    JacobiSVD<MatrixXd> svd(Hmtrx);
-    double cond = svd.singularValues()(0)         / svd.singularValues()(svd.singularValues().size()-1);
+    double cond = smax / smin;
+    if(!isfinite(cond))
+        return zero_coeffs;
 
     ICLS::Problem<double> problem;
-    if(cond > 1E10)
+    double curr_reg = reg_weight;
+    if(cond > MAPMRI_COND_THR)
     {
+        if(curr_reg < 1E-4)
+            curr_reg = 1E-4;
+
         if(weights_vector.size()==0)
-            problem = ICLS::Problem<double>(qmtrx,rmtrx,1E-4,1E-4);
+            problem = ICLS::Problem<double>(qmtrx,rmtrx,curr_reg,curr_reg);
         else
-            problem = ICLS::Problem<double>(qmtrx,rmtrx,1E-4,1E-4,5*qmtrx.cols());
+            problem = ICLS::Problem<double>(qmtrx,rmtrx,curr_reg,curr_reg,5*qmtrx.cols());
     }
     else
     {
+        if(curr_reg < MAPMRI_REG_EPS)
+            curr_reg = MAPMRI_REG_EPS;
+
         if(weights_vector.size()==0)
-            problem = ICLS::Problem<double>(qmtrx,rmtrx,1E-10,1E-10);
+            problem = ICLS::Problem<double>(qmtrx,rmtrx,curr_reg,curr_reg);
         else
-            problem = ICLS::Problem<double>(qmtrx,rmtrx,1E-10,1E-10,5*qmtrx.cols());
-
+            problem = ICLS::Problem<double>(qmtrx,rmtrx,curr_reg,curr_reg,5*qmtrx.cols());
     }
-
-
-
 
     vector_type x;
 
     ICLS::Solver<double> solver(problem);
     int niter =solver(x,sig_vec);
+    if(x.rows()!=qmtrx.cols())
+        return zero_coeffs;
 
     MAPType res;
     res.SetSize(x.rows());
     for(int i=0;i<x.rows();i++)
     {
+        if(!isfinite(x[i]))
+            return zero_coeffs;
         res[i]=x[i];
     }
 

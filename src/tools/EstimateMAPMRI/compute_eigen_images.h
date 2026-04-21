@@ -5,6 +5,39 @@
 #include "itkImageRegionIteratorWithIndex.h"
 #include "vnl/algo/vnl_symmetric_eigensystem.h"
 
+constexpr double MAPMRI_COMPUTE_EIGEN_EPS =1E-8;
+
+inline void ComputeMAPMRITensorEigenSystem(EVecType tensor, EVecType &evec, EValType &eval)
+{
+    vnl_symmetric_eigensystem<double> eig(tensor);
+
+    if(eig.D(0,0)<=MAPMRI_COMPUTE_EIGEN_EPS)
+        eig.D(0,0)=MAPMRI_COMPUTE_EIGEN_EPS;
+    if(eig.D(1,1)<=MAPMRI_COMPUTE_EIGEN_EPS)
+        eig.D(1,1)=MAPMRI_COMPUTE_EIGEN_EPS;
+    if(eig.D(2,2)<=MAPMRI_COMPUTE_EIGEN_EPS)
+        eig.D(2,2)=MAPMRI_COMPUTE_EIGEN_EPS;
+
+    EVecType tensor_corr = eig.recompose();
+    vnl_symmetric_eigensystem<double> eig_corr(tensor_corr);
+
+    evec.set_column(0, eig_corr.V.get_column(2));
+    evec.set_column(1, eig_corr.V.get_column(1));
+    evec.set_column(2, eig_corr.V.get_column(0));
+
+    double mdet= vnl_determinant<double>( evec);
+    if(mdet<0)
+    {
+        evec.set_column(2, -1.* evec.get_column(2));
+    }
+
+    evec=evec.transpose();
+
+    eval[2]= eig_corr.D(0,0);
+    eval[1]= eig_corr.D(1,1);
+    eval[0]= eig_corr.D(2,2);
+}
+
 
 EVecImageType::Pointer  ComputeEigenImages(DTImageType::Pointer dt_image,  EValImageType::Pointer & eval_image)
 {
@@ -43,35 +76,9 @@ EVecImageType::Pointer  ComputeEigenImages(DTImageType::Pointer dt_image,  EValI
             tensor(0,0)= vec[0]; tensor(0,1)= vec[1]; tensor(0,2)= vec[2];
             tensor(1,0)= vec[1]; tensor(1,1)= vec[3]; tensor(1,2)= vec[4];
             tensor(2,0)= vec[2]; tensor(2,1)= vec[4]; tensor(2,2)= vec[5];
-
-
-            vnl_symmetric_eigensystem<double> eig(tensor);
-
-            EVecType evec;
-            evec.set_column(0, eig.V.get_column(2));
-            evec.set_column(1, eig.V.get_column(1));
-            evec.set_column(2, eig.V.get_column(0));
-
-            double mdet= vnl_determinant<double>( evec);
-            if(mdet<0)
-            {
-                evec.set_column(2, -1.* evec.get_column(2));
-            }
-
-            evec=evec.transpose();
-
             EValType eval;
-
-            if(eig.D(0,0)< 0)
-                eig.D(0,0)=0.000000000001;
-            if(eig.D(1,1)< 0)
-                eig.D(1,1)=0.000000000001;
-            if(eig.D(2,2)< 0)
-                eig.D(2,2)=0.000000000001;
-
-            eval[2]= eig.D(0,0);
-            eval[1]= eig.D(1,1);
-            eval[0]= eig.D(2,2);
+            EVecType evec;
+            ComputeMAPMRITensorEigenSystem(tensor,evec,eval);
 
             it.Set(evec);
             eval_image->SetPixel(ind,eval);
@@ -94,4 +101,3 @@ EVecImageType::Pointer  ComputeEigenImages(DTImageType::Pointer dt_image,  EValI
 
 
 #endif
-

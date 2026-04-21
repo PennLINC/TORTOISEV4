@@ -7,6 +7,19 @@
 #include "fit_mapmri.h"
 #include "../utilities/math_utilities.h"
 
+inline MAPType PadMAPCoeffsSub(const MAPType &coeffs, int ncoeffs_out)
+{
+    MAPType out;
+    out.SetSize(ncoeffs_out);
+    out.Fill(0);
+
+    unsigned int lim = std::min((unsigned int)ncoeffs_out,(unsigned int)coeffs.Size());
+    for(unsigned int i=0;i<lim;i++)
+        out[i]=coeffs[i];
+
+    return out;
+}
+
 
 
 
@@ -46,8 +59,6 @@ MAPImageType::Pointer EstimateMAPMRI_sub_nomm(int MAP_DEGREE,std::vector<ImageTy
     {
         TORTOISE::EnableOMPThread();
 
-        vnl_matrix<double> qq_orig= bmat2q(Bmatrix,all_indices,small_delta,big_delta);
-
         ImageType3D::IndexType index3;
         index3[2]=k;
         for(int j=0;j<size[1];j++)
@@ -57,84 +68,129 @@ MAPImageType::Pointer EstimateMAPMRI_sub_nomm(int MAP_DEGREE,std::vector<ImageTy
             {
                 index3[0]=i;
 
-                std::vector<float> curr_signal;
-                curr_signal.resize(all_indices.size());
+                if(A0_image->GetPixel(index3)<=0)
+                    continue;
+
+                if(mask_image && mask_image->GetPixel(index3)==0)
+                    continue;
+
+                EValType eval = eval_image->GetPixel(index3);
+                if(!isfinite(eval[0]) || !isfinite(eval[1]) || !isfinite(eval[2]))
+                    continue;
+                if(eval[0]<=MAPMRI_EIGEN_EPS || eval[1]<=MAPMRI_EIGEN_EPS || eval[2]<=MAPMRI_EIGEN_EPS)
+                    continue;
+
                 std::vector<int> curr_all_indices= all_indices;
-                vnl_matrix<double> curr_qq=qq_orig;
+                if(inclusion_img.size())
+                {
+                    curr_all_indices.resize(0);
+                    for(int vol=0;vol<all_indices.size();vol++)
+                    {
+                        int vol_id= all_indices[vol];
+                        float inc= inclusion_img[vol_id]->GetPixel(index3);
+                        if(inc!=0)
+                            curr_all_indices.push_back(all_indices[vol]);
+                    }
+                }
 
+                if(curr_all_indices.size()<2)
+                    continue;
 
-                 EValType eval = eval_image->GetPixel(index3);
-                 if( A0_image->GetPixel(index3)!=0)
-                 {
-                     if((mask_image==nullptr) || mask_image->GetPixel(index3)!=0 )
-                     {
-                         if(inclusion_img.size())
-                         {
-                             curr_all_indices.resize(0);
-                             int Nincludes=0;
-                             for(int vol=0;vol<all_indices.size();vol++)
-                             {
-                                 int vol_id= all_indices[vol];
-                                 float inc= inclusion_img[vol_id]->GetPixel(index3);
-                                 if(inc!=0)
-                                 {
-                                     curr_all_indices.push_back(all_indices[vol]);
-                                     Nincludes++;
-                                 }
-                             }
-                             curr_signal.resize(Nincludes);
-                             curr_qq.set_size(3,Nincludes);
-                         }
+                vnl_matrix<double> curr_qq_orig= bmat2q(Bmatrix,curr_all_indices,small_delta,big_delta);
+                if(!MAPMRIMatrixIsFinite(curr_qq_orig))
+                    continue;
 
+                std::vector<int> valid_indices;
+                valid_indices.reserve(curr_all_indices.size());
+                for(int vol=0;vol<curr_all_indices.size();vol++)
+                {
+                    int vol_id= curr_all_indices[vol];
+                    double nval = dwis[vol_id]->GetPixel(index3);
+                    if(nval <=0 || !isfinite(nval))
+                    {
+                        std::vector<float> data_for_median;
 
-                         for(int vol=0;vol<curr_all_indices.size();vol++)
-                         {
-                             int vol_id= curr_all_indices[vol];
-                             double nval = dwis[vol_id]->GetPixel(index3);
-                             if(nval <=0)
-                             {
-                                 std::vector<float> data_for_median;
+                        ImageType3D::IndexType newind;
+                        newind[2]=k;
+                        for(int i2= std::max(i-1,0);i2<=std::min(i+1,(int)size[0]-1);i2++)
+                        {
+                            newind[0]=i2;
+                            for(int j2= std::max(j-1,0);j2<=std::min(j+1,(int)size[1]-1);j2++)
+                            {
+                                newind[1]=j2;
 
-                                 ImageType3D::IndexType newind;
-                                 newind[2]=k;
-                                 for(int i2= std::max(i-1,0);i2<std::min(i+1,(int)size[0]-1);i2++)
-                                 {
-                                     newind[0]=i2;
-                                     for(int j2= std::max(j-1,0);j2<std::min(j+1,(int)size[1]-1);j2++)
-                                     {
-                                         newind[1]=j2;
+                                float newval= dwis[vol_id]->GetPixel(newind);
+                                if(newval >0 && isfinite(newval))
+                                    data_for_median.push_back(newval);
+                            }
+                        }
 
-                                         float newval= dwis[vol_id]->GetPixel(newind);
-                                         if(newval >0)
-                                             data_for_median.push_back(newval);
-                                     }
-                                 }
+                        if(data_for_median.size())
+                            nval=median(data_for_median);
+                    }
 
-                                 if(data_for_median.size())
-                                 {
-                                     nval=median(data_for_median);
+                    if(nval >0 && isfinite(nval))
+                        valid_indices.push_back(vol);
+                }
 
-                                 }
-                                 else
-                                 {
-                                     nval=0.0001;
-                                 }
-                             }
-                             curr_signal[vol]=nval;
-                             curr_qq(0,vol)= qq_orig(0,curr_all_indices[vol]);
-                             curr_qq(1,vol)= qq_orig(1,curr_all_indices[vol]);
-                             curr_qq(2,vol)= qq_orig(2,curr_all_indices[vol]);
-                         }
+                if(valid_indices.size()<2)
+                    continue;
 
-                         EVecType R = evec_image->GetPixel(index3);
-                         vnl_matrix<double> qqtmp= R * curr_qq;
+                std::vector<float> curr_signal(valid_indices.size(),0);
+                vnl_matrix<double> curr_qq(3,valid_indices.size());
+                for(int vol=0;vol<valid_indices.size();vol++)
+                {
+                    int curr_vol= valid_indices[vol];
+                    int vol_id= curr_all_indices[curr_vol];
+                    curr_signal[vol]= dwis[vol_id]->GetPixel(index3);
+                    if(curr_signal[vol] <=0 || !isfinite(curr_signal[vol]))
+                    {
+                        std::vector<float> data_for_median;
 
+                        ImageType3D::IndexType newind;
+                        newind[2]=k;
+                        for(int i2= std::max(i-1,0);i2<=std::min(i+1,(int)size[0]-1);i2++)
+                        {
+                            newind[0]=i2;
+                            for(int j2= std::max(j-1,0);j2<=std::min(j+1,(int)size[1]-1);j2++)
+                            {
+                                newind[1]=j2;
+                                float newval= dwis[vol_id]->GetPixel(newind);
+                                if(newval >0 && isfinite(newval))
+                                    data_for_median.push_back(newval);
+                            }
+                        }
+                        if(data_for_median.size())
+                            curr_signal[vol]=median(data_for_median);
+                    }
 
-                         MAPType coeffs= FitMAPMRI(curr_signal, A0_image->GetPixel(index3), MAP_DEGREE, eval_image->GetPixel(index3), qqtmp,big_delta-small_delta/3. ,0);
+                    curr_qq(0,vol)= curr_qq_orig(0,curr_vol);
+                    curr_qq(1,vol)= curr_qq_orig(1,curr_vol);
+                    curr_qq(2,vol)= curr_qq_orig(2,curr_vol);
+                }
 
-                         mapmri_image->SetPixel(index3,coeffs);
-                     }
-                 }
+                EVecType R = evec_image->GetPixel(index3);
+                vnl_matrix<double> qqtmp= R * curr_qq;
+                if(!MAPMRIMatrixIsFinite(qqtmp))
+                    continue;
+
+                for(int fit_order=MAP_DEGREE;fit_order>=2;fit_order-=2)
+                {
+                    if(curr_signal.size() < (GetMAPMRICoeffsForOrder(fit_order)+2))
+                        continue;
+
+                    MAPType coeffs= FitMAPMRI(curr_signal, A0_image->GetPixel(index3), fit_order, eval, qqtmp,big_delta-small_delta/3. ,0);
+                    if(!MAPMRICoeffsAreValid(coeffs))
+                        coeffs= FitMAPMRI(curr_signal, A0_image->GetPixel(index3), fit_order, eval, qqtmp,big_delta-small_delta/3. ,1E-6);
+                    if(!MAPMRICoeffsAreValid(coeffs))
+                        coeffs= FitMAPMRI(curr_signal, A0_image->GetPixel(index3), fit_order, eval, qqtmp,big_delta-small_delta/3. ,1E-4);
+
+                    if(MAPMRICoeffsAreValid(coeffs))
+                    {
+                        mapmri_image->SetPixel(index3,PadMAPCoeffsSub(coeffs,N_MAPMRI_COEFFS));
+                        break;
+                    }
+                }
              }
          }
          TORTOISE::DisableOMPThread();

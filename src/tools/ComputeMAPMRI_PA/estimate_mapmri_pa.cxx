@@ -13,6 +13,28 @@ typedef itk::VectorImage<float, 3>  VecImageType;
 #define MPI DPI
 #define TPI 6.2831855
 
+constexpr double MAPMRI_PA_EPS =1E-8;
+
+bool coeffs_are_finite(VecImageType::PixelType &coeffs)
+{
+    for(unsigned int i=0;i<coeffs.Size();i++)
+        if(!isfinite(coeffs[i]))
+            return false;
+
+    return true;
+}
+
+bool evals_are_usable(MAPMRIModel::EValType &uvec)
+{
+    if(!isfinite(uvec[0]) || !isfinite(uvec[1]) || !isfinite(uvec[2]))
+        return false;
+
+    if(uvec[0]<=MAPMRI_PA_EPS || uvec[1]<=MAPMRI_PA_EPS || uvec[2]<=MAPMRI_PA_EPS)
+        return false;
+
+    return true;
+}
+
 std::vector<double> cuberoot(double c0,double c1,double c2,double c3)
 {
     std::vector<double> result;
@@ -50,6 +72,9 @@ std::vector<double> cuberoot(double c0,double c1,double c2,double c3)
 
 double compute_u0(MAPMRIModel::EValType &uvec)
 {
+    if(!evals_are_usable(uvec))
+        return -1;
+
     double ux2=uvec[0]*uvec[0];
     double uy2=uvec[1]*uvec[1];
     double uz2=uvec[2]*uvec[2];
@@ -73,6 +98,8 @@ double compute_u0(MAPMRIModel::EValType &uvec)
         return -1;
 
     double u02=roots[root_indices[0]];
+    if(!isfinite(u02) || u02<=MAPMRI_PA_EPS)
+        return -1;
     double u0=sqrt(u02);
     return u0;
 }
@@ -134,6 +161,8 @@ double t_coefficients(int m, int n, double u, double v)
 
 double  shore_change_basis(VecImageType::PixelType coeffs, MAPMRIModel::EValType uvec1,double u0)
 {
+    if(!coeffs_are_finite(coeffs) || !evals_are_usable(uvec1) || !isfinite(u0) || u0<=MAPMRI_PA_EPS)
+        return 0;
 
     int Ncoeffs = coeffs.Size();
     int n_in= Ncoeffs;
@@ -196,7 +225,10 @@ double  shore_change_basis(VecImageType::PixelType coeffs, MAPMRIModel::EValType
 */
 
 
-    double anorm=1./(8.* pow(MPI,1.5)  *uvec1[0]*uvec1[1]*uvec1[2]);
+    double anorm_den = 8.* pow(MPI,1.5)  *uvec1[0]*uvec1[1]*uvec1[2];
+    if(!isfinite(anorm_den) || fabs(anorm_den)<=MAPMRI_PA_EPS)
+        return 0;
+    double anorm=1./anorm_den;
     vnl_vector<double> kks(n_out);
     vnl_matrix<double> mqpsi(n_in,n_out);
     mqpsi.fill(0);
@@ -238,6 +270,8 @@ double  shore_change_basis(VecImageType::PixelType coeffs, MAPMRIModel::EValType
     {
         S0value+=coeffs[i]* s0mtrx_ashore[i];
     }
+    if(!isfinite(S0value) || fabs(S0value)<=MAPMRI_PA_EPS)
+        return 0;
 
     vnl_vector<double> coeffs_vnl(Ncoeffs);
     for(int i=0;i<Ncoeffs;i++)
@@ -284,12 +318,22 @@ double  shore_change_basis(VecImageType::PixelType coeffs, MAPMRIModel::EValType
         sm2+= coeffs_vnl[i]*coeffs_vnl[i];
     }
     sm2*=anorm;
+    if(!isfinite(sm1) || !isfinite(sm2) || fabs(sm2)<=MAPMRI_PA_EPS)
+        return 0;
 
     double pa=sm1/sm2;
+    if(!isfinite(pa))
+        return 0;
 
-    double sin_th=sin(sqrt(1-pa));
+    double arg = 1-pa;
+    if(arg<0)
+        arg=0;
+    if(arg>1)
+        arg=1;
 
-    pa=pow(sin_th,1.2) /  (1- 3* pow(sin_th,0.4)+3*pow(sin_th,0.8));
+    double sin_th=sin(sqrt(arg));
+    if(!isfinite(sin_th))
+        return 0;
 
     return sin_th;
 
@@ -298,12 +342,31 @@ double  shore_change_basis(VecImageType::PixelType coeffs, MAPMRIModel::EValType
 
 double inline trf_func(double sin_th)
 {
-    return pow(sin_th,1.2) /  (1- 3* pow(sin_th,0.4)+3*pow(sin_th,0.8));
+    if(!isfinite(sin_th))
+        return 0;
+
+    if(sin_th<0)
+        sin_th=0;
+    if(sin_th>1)
+        sin_th=1;
+
+    double den = 1- 3* pow(sin_th,0.4)+3*pow(sin_th,0.8);
+    if(!isfinite(den) || fabs(den)<=MAPMRI_PA_EPS)
+        return 0;
+
+    double pa = pow(sin_th,1.2) / den;
+    if(!isfinite(pa))
+        return 0;
+
+    return pa;
 }
 
 
 bool compute_ooo(VecImageType::PixelType &coeff, VecImageType::PixelType &coeff_iso)
 {
+    if(!coeffs_are_finite(coeff) || !coeffs_are_finite(coeff_iso))
+        return 0;
+
     int Ncoeffs = coeff.Size();
 
     int order;
@@ -341,6 +404,12 @@ bool compute_ooo(VecImageType::PixelType &coeff, VecImageType::PixelType &coeff_
     for(int i=0;i<Ncoeffs;i++)
     {
         S0value+=coeff[i]* s0mtrx_ashore[i];
+    }
+    if(!isfinite(S0value) || fabs(S0value)<=MAPMRI_PA_EPS)
+    {
+        coeff_iso.Fill(0);
+        coeff.Fill(0);
+        return 0;
     }
     for(int i=0;i<Ncoeffs;i++)
     {
@@ -389,7 +458,7 @@ bool compute_ooo(VecImageType::PixelType &coeff, VecImageType::PixelType &coeff_
             S0value+=coeff_iso[i]*s0mtrx_ishore[kks[i]];
         }
     }
-    if(!finite(S0value))
+    if(!isfinite(S0value) || fabs(S0value)<=MAPMRI_PA_EPS)
     {
         coeff_iso.Fill(0);
         coeff.Fill(0);
@@ -436,6 +505,9 @@ bool compute_ooo(VecImageType::PixelType &coeff, VecImageType::PixelType &coeff_
 
 double dissimilarity(VecImageType::PixelType coeff, MAPMRIModel::EValType uvec, VecImageType::PixelType coeff_iso, double u0)
 {
+    if(!coeffs_are_finite(coeff) || !coeffs_are_finite(coeff_iso) || !evals_are_usable(uvec) || !isfinite(u0) || u0<=MAPMRI_PA_EPS)
+        return 0;
+
     double epsilon=0.4;
     int nbasis= coeff.GetSize();
 
@@ -469,9 +541,23 @@ double dissimilarity(VecImageType::PixelType coeff, MAPMRIModel::EValType uvec, 
         suma2+=coeff[i]*coeff[i];
         sumb2+=coeff_iso[i]*coeff_iso[i];
     }
-    double denominator=suma2*sumb2/(64*DPI*DPI*DPI*uvec[0]*uvec[1]*uvec[2]*u0*u0*u0);
+    double den0 = 64*DPI*DPI*DPI*uvec[0]*uvec[1]*uvec[2]*u0*u0*u0;
+    if(!isfinite(den0) || fabs(den0)<=MAPMRI_PA_EPS)
+        return 0;
 
-    double result= sqrt(1-numerator/denominator);
+    double denominator=suma2*sumb2/den0;
+    if(!isfinite(denominator) || fabs(denominator)<=MAPMRI_PA_EPS)
+        return 0;
+
+    double arg = 1-numerator/denominator;
+    if(arg<0)
+        arg=0;
+    if(arg>1)
+        arg=1;
+
+    double result= sqrt(arg);
+    if(!isfinite(result))
+        return 0;
     return result;
 }
 
@@ -553,6 +639,7 @@ int main(int argc, char *argv[])
     PA_image->SetOrigin(orig);
     PA_image->SetSpacing(spc);
     PA_image->SetDirection(dir);
+    PA_image->FillBuffer(0.);
 
     ImageType3D::Pointer PAth_image = ImageType3D::New();
     PAth_image->SetRegions(reg);
@@ -560,6 +647,7 @@ int main(int argc, char *argv[])
     PAth_image->SetOrigin(orig);
     PAth_image->SetSpacing(spc);
     PAth_image->SetDirection(dir);
+    PAth_image->FillBuffer(0.);
 
     ImageType3D::Pointer PA_image_iso =nullptr;
     ImageType3D::Pointer PAth_image_iso =nullptr;
@@ -571,6 +659,7 @@ int main(int argc, char *argv[])
         PA_image_iso->SetOrigin(orig);
         PA_image_iso->SetSpacing(spc);
         PA_image_iso->SetDirection(dir);
+        PA_image_iso->FillBuffer(0.);
 
         PAth_image_iso = ImageType3D::New();
         PAth_image_iso->SetRegions(reg);
@@ -578,6 +667,7 @@ int main(int argc, char *argv[])
         PAth_image_iso->SetOrigin(orig);
         PAth_image_iso->SetSpacing(spc);
         PAth_image_iso->SetDirection(dir);
+        PAth_image_iso->FillBuffer(0.);
     }
 
     #pragma omp parallel for
@@ -593,10 +683,16 @@ int main(int argc, char *argv[])
             {
                 index[0]=i;
                 VecImageType::PixelType coeff= coeff_image->GetPixel(index);
-                if(coeff[0]!=0)
+                if(coeff[0]!=0 && coeffs_are_finite(coeff))
                 {
                     MAPMRIModel::EValType uvec= eval_image->GetPixel(index);
+                    if(!evals_are_usable(uvec))
+                        continue;
+
                     double u0= compute_u0(uvec);
+                    if(!isfinite(u0) || u0<=MAPMRI_PA_EPS)
+                        continue;
+
                     double th= shore_change_basis(coeff, uvec,u0);
                     double pa=trf_func(th);
                     PA_image->SetPixel(index,pa);
@@ -604,12 +700,16 @@ int main(int argc, char *argv[])
                     if(coeff_image_iso)
                     {
                         VecImageType::PixelType coeff_iso= coeff_image_iso->GetPixel(index);
+                        if(!coeffs_are_finite(coeff_iso))
+                            continue;
 
-                        compute_ooo(coeff,coeff_iso);
-                        th= dissimilarity(coeff, uvec,coeff_iso,u0);
-                        pa= trf_func(th);
-                        PAth_image_iso->SetPixel(index,th);
-                        PA_image_iso->SetPixel(index,pa);
+                        if(compute_ooo(coeff,coeff_iso))
+                        {
+                            th= dissimilarity(coeff, uvec,coeff_iso,u0);
+                            pa= trf_func(th);
+                            PAth_image_iso->SetPixel(index,th);
+                            PA_image_iso->SetPixel(index,pa);
+                        }
                     }
                 }
 
@@ -661,7 +761,6 @@ int main(int argc, char *argv[])
     return EXIT_SUCCESS;
 
 }
-
 
 
 

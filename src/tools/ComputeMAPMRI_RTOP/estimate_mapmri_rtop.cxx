@@ -141,54 +141,63 @@ int main(int argc, char *argv[])
             {
                 S0value+= pix[i]*s0mtrx_ashore[i];
             }
+            if(S0value<=1E-8 || !isfinite(S0value))
+            {
+                ++it;
+                continue;
+            }
             for(int i=0;i<Ncoeffs;i++)
                 pix[i]/=S0value;
 
             MAPMRIModel::EValImageType::PixelType uu =eval_image->GetPixel(index);
+            if(uu[0]<=1E-8 || uu[1]<=1E-8 || uu[2]<=1E-8)
+            {
+                ++it;
+                continue;
+            }
 
 
             double sm=0;
             for(int i=0;i<Ncoeffs;i++)
                 sm+= vector_for_rtop[i]*pix[i];
-            if(uu[0]==0 ||uu[1]==0 ||uu[2]==0 )
-                sm=0;
-            else
-                sm/= uu[0]*uu[1]*uu[2];
+            sm/= uu[0]*uu[1]*uu[2];
+            if(!isfinite(sm))
+            {
+                ++it;
+                continue;
+            }
 
             double RTOP= sm;
             if(RTOP<0)
                 RTOP=0;
 
-            if(RTOP>0.4)
-                RTOP=0;
-
             sm=0;
             for(int i=0;i<Ncoeffs;i++)
                 sm+= vector_for_rtap[i]*pix[i];
-            if(uu[1]==0 || uu[2]==0 )
-                sm=0;
-            else
-                sm/= uu[1]*uu[2];
+            sm/= uu[1]*uu[2];
+            if(!isfinite(sm))
+            {
+                ++it;
+                continue;
+            }
 
             double RTAP= sm;
             if(RTAP<0)
-                RTAP=0;
-            if(RTAP>0.54288)
                 RTAP=0;
 
             sm=0;
             for(int i=0;i<Ncoeffs;i++)
                 sm+= vector_for_rtpp[i]*pix[i];
-            if(uu[0]==0)
-                sm=0;
-            else
-                sm/= uu[0];
+            sm/= uu[0];
+            if(!isfinite(sm))
+            {
+                ++it;
+                continue;
+            }
 
             double RTPP= sm;
             if(RTPP<0)
                 RTPP=0;
-            if(RTPP>0.73)
-                RTPP=0.;
 
 
             RTOP_image->SetPixel(index,RTOP);
@@ -222,7 +231,6 @@ int main(int argc, char *argv[])
 
 
 }
-
 
 
 
